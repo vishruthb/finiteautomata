@@ -170,7 +170,7 @@ The time from Python to build a random machine with three arrows per state and d
 
 Up to about 50 states, most of that time goes into the search for clear paths for arrows and labels, which version 1 did not do. Larger machines get simpler arrows.
 
-The seven-second video of the run `ababb` above takes 59 ms, the GIF 26 ms. `accepts` reads a million symbols in 2 ms.
+The seven-second video of `abb.check("ababb")` takes 59 ms, the GIF 26 ms. `accepts` reads a million symbols in 2 ms.
 
 All numbers are medians on a laptop from 2019 (Intel Core i9-9880H, Python 3.14).
 
