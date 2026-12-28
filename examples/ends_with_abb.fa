@@ -1,0 +1,8 @@
+# Words over a and b that end with abb.
+start q0
+accept q3
+
+q0 -a,b-> q0
+q0 -a-> q1
+q1 -b-> q2
+q2 -b-> q3
