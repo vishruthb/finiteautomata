@@ -1,0 +1,98 @@
+//! Shares long lists of work between threads.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::{Mutex, OnceLock};
+
+/// How many threads work at once. More of them would mostly wait for memory:
+/// the system hands out fresh pages to one thread at a time.
+fn cores() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
+}
+
+/// Runs `work` on all items and adds what it writes to `out` in the order of
+/// the items. `join` moves the content of its second argument to the end of
+/// its first. Ask for one worker per 25 microseconds of work or so, since a
+/// thread takes about that long to start.
+pub fn gather<I: Sync, P: Default + Send>(
+    workers: usize,
+    items: &[I],
+    out: &mut P,
+    work: impl Fn(&I, &mut P) + Sync,
+    join: impl Fn(&mut P, &mut P),
+) {
+    let workers = workers.min(cores());
+    if workers < 2 {
+        return items.iter().for_each(|item| work(item, out));
+    }
+    let next = AtomicUsize::new(0);
+    // Memory that has been used before is quicker than new memory.
+    let spare = Mutex::new(Vec::new());
+    let (send, receive) = sync_channel(workers);
+    let run = |send: SyncSender<(usize, P)>| loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let Some(item) = items.get(i) else { break };
+        let mut part = spare.lock().unwrap().pop().unwrap_or_default();
+        work(item, &mut part);
+        send.send((i, part)).unwrap();
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let send = send.clone();
+            let run = &run;
+            scope.spawn(move || run(send));
+        }
+        drop(send);
+        let mut waiting: Vec<Option<P>> = items.iter().map(|_| None).collect();
+        let mut joined = 0;
+        for (i, part) in receive {
+            waiting[i] = Some(part);
+            while let Some(mut part) = waiting.get_mut(joined).and_then(Option::take) {
+                join(out, &mut part);
+                spare.lock().unwrap().push(part);
+                joined += 1;
+            }
+        }
+    });
+}
+
+/// Runs `work` once for each number below `count` and returns the results in
+/// order. Threads that finish early take the next number, so that jobs of
+/// any size keep all of them busy.
+pub fn each<R: Send>(count: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(count);
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let numbers = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
+        numbers.take_while(|&i| i < count).map(|i| (i, work(i))).collect::<Vec<_>>()
+    };
+    let mut results = std::thread::scope(|scope| {
+        let helpers: Vec<_> = (1..threads).map(|_| scope.spawn(worker)).collect();
+        let mut results = worker();
+        for helper in helpers {
+            results.extend(helper.join().expect("a worker panicked"));
+        }
+        results
+    });
+    results.sort_unstable_by_key(|&(i, _)| i);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_order() {
+        for count in [0, 1, 3, 4, 5, 100, 1000] {
+            let items: Vec<usize> = (0..count).collect();
+            let mut out = vec![7];
+            let twice = |&i: &usize, part: &mut Vec<usize>| part.extend([i, i]);
+            gather(count, &items, &mut out, twice, Vec::append);
+            let expected: Vec<usize> =
+                [7].into_iter().chain((0..2 * count).map(|i| i / 2)).collect();
+            assert_eq!(out, expected);
+        }
+    }
+}

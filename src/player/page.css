@@ -1,0 +1,300 @@
+* { box-sizing: border-box; margin: 0; }
+
+body {
+  color: var(--text);
+  background: var(--background);
+  --size: 16px;
+  font: 400 17px/1.4 "STIX Two", "STIX Two Text", serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+#player {
+  --verdict: 0;
+  --tone: var(--reject);
+  /* The colour of the run, which becomes the colour of its verdict. */
+  --now: color-mix(in srgb, var(--tone) calc(var(--verdict) * 100%), var(--active));
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 540px;
+  padding: 20px 16px 24px;
+}
+
+@media (min-width: 600px) and (min-height: 600px) {
+  body { --cell: 42px; --size: 19px; }
+}
+
+#player.accepted { --tone: var(--accept); }
+
+h1 {
+  font-size: 22px;
+  font-style: italic;
+  font-weight: 400;
+  line-height: 1.25;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+h1:empty { display: none; }
+
+/* However long the title and the names are, there is room for the drawing. */
+h1, #reason {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* The drawing fills the view between these two scales, then scrolls. Its own
+   margin keeps it clear of the edge of the page. */
+#view {
+  display: flex;
+  grid-row: 2;
+  margin: 0 -16px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+#drawing {
+  flex: none;
+  width: 100%;
+  height: 100%;
+  min-width: calc(var(--width) * 0.5px);
+  min-height: calc(var(--height) * 0.5px);
+  max-width: calc(var(--width) * 1.7px);
+  max-height: calc(var(--height) * 1.7px);
+  margin: auto;
+}
+
+#pulses path {
+  visibility: hidden;
+  stroke-dasharray: 0 3;
+}
+
+#pulses circle { fill: var(--active); stroke: none; }
+
+#glow { fill: var(--now); stroke: var(--now); }
+#glow > g { opacity: 0; }
+/* Only accepting states decide that an input is accepted. */
+.accepted #glow > g:not(.accepting) { fill: var(--active); stroke: var(--active); }
+
+#desk {
+  display: grid;
+  grid-row: 3;
+  justify-items: center;
+}
+
+/* The tape is the text field: the field itself lies on top of the cells with
+   clear text, and spaces its characters exactly as the cells are spaced. */
+#strip {
+  display: flex;
+  min-width: min(100%, calc(var(--cell) * 8 + 8px));
+  max-width: 100%;
+  padding: 3px;
+  cursor: text;
+  background: var(--fill);
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  forced-color-adjust: none;
+}
+
+#strip:focus-within { border-color: var(--active); outline: 1px solid var(--active); }
+
+/* A long tape scrolls and dissolves where more of it is hidden. */
+#tape {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(90deg, transparent, #000 min(var(--before), 22px), #000 calc(100% - min(var(--after), 22px)), transparent);
+}
+
+#tape::-webkit-scrollbar { display: none; }
+
+#track, #field {
+  font: 400 var(--size)/var(--cell) "JetBrains Mono", ui-monospace, monospace;
+  font-variant-ligatures: none;
+}
+
+#track {
+  position: relative;
+  flex: none;
+  height: var(--cell);
+  margin: auto;
+}
+
+#cells { display: flex; }
+
+#cells span {
+  --idle: var(--text);
+  position: relative;
+  min-width: calc(var(--cell) - 1ch);
+  height: var(--cell);
+  padding: 0 calc((var(--cell) - 1ch) / 2);
+  color: color-mix(in srgb, var(--on-active) calc(var(--under, 0) * 100%), var(--idle));
+  white-space: pre;
+}
+
+.words #cells span { min-width: 18px; padding: 0 9px; }
+
+#cells .read, #cells .empty { --idle: var(--muted); }
+
+#cells .empty {
+  width: var(--cell);
+  padding: 0;
+  font: italic 400 1.25em/var(--cell) "STIX Two", serif;
+  text-align: center;
+}
+
+#head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: var(--cell);
+  background: var(--now);
+  border-radius: 9px;
+}
+
+#field {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: calc(100% + 2px);
+  height: var(--cell);
+  padding: 0;
+  color: transparent;
+  caret-color: var(--text);
+  letter-spacing: calc(var(--cell) - 1ch);
+  background: none;
+  border: 0;
+  outline: 0;
+  /* The cells run from left to right in every script. */
+  unicode-bidi: bidi-override;
+}
+
+.words #track, .words #field { word-spacing: calc(18px - 1ch); }
+.words #field { padding-left: 9px; letter-spacing: 0; }
+
+#field::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--active) 30%, transparent);
+}
+
+#verdict {
+  min-height: 68px;
+  padding-top: 12px;
+  text-align: center;
+  opacity: var(--verdict);
+  transform: translateY(calc((1 - var(--verdict)) * var(--rise)));
+}
+
+#word { font-size: 22px; font-style: italic; line-height: 28px; color: var(--tone); }
+#reason { line-height: 22px; overflow-wrap: anywhere; }
+#reason i { margin-right: 0.06em; }
+#reason sub { font-size: 0.7em; line-height: 0; }
+#reason b { font: 400 14px/1 "JetBrains Mono", ui-monospace, monospace; }
+
+#status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#controls { display: flex; gap: 6px; margin-top: 8px; }
+
+button {
+  color: var(--line);
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 22px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible, #view:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+
+@media (hover: hover) {
+  button:not([aria-disabled="true"]):hover { background: var(--wash); }
+}
+
+button:not([aria-disabled="true"]):active { background: var(--wash); }
+button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+
+#controls button { width: 44px; height: 44px; padding: 0; }
+
+#controls svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: auto;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#controls .line { fill: none; }
+#controls .stop { stroke-width: 3; }
+#controls #play { border: 1.5px solid currentColor; }
+#play .stop, #play.playing .go { display: none; }
+#play.playing .stop { display: inline; }
+#speed { font: 400 14px/1 "JetBrains Mono", ui-monospace, monospace; }
+
+#inputs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  max-width: 880px;
+  /* Cuts a row in half when there are more, which shows that they scroll. */
+  max-height: 157px;
+  padding: 3px;
+  margin-top: 13px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+#inputs:empty { display: none; }
+
+#inputs button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  max-width: 260px;
+  height: 40px;
+  padding: 0 11px;
+  color: var(--text);
+  font: 400 15px/1 "JetBrains Mono", ui-monospace, monospace;
+  border: 1.5px solid transparent;
+  border-radius: 13px;
+}
+
+#inputs button[aria-pressed="true"] { border-color: var(--line); }
+
+@media (forced-colors: active) {
+  #inputs button[aria-pressed="true"] { border-color: Highlight; }
+}
+
+#inputs span { overflow: hidden; line-height: 1.4; text-overflow: ellipsis; white-space: pre; }
+#inputs i { font: italic 400 19px/1 "STIX Two", serif; }
+
+#inputs svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--reject);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#inputs .accepted svg { stroke: var(--accept); }
