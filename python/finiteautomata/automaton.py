@@ -157,8 +157,7 @@ def _save(path: "str | PathLike[str]", paint: "Callable[..., bytes]", **options:
         path = path.with_suffix(".svg")
     picture = paint(path.suffix[1:].lower(), path.stem, file=path, **options)
     if picture:
-        # It could not be written there. If the folder was not the reason, the
-        # second attempt says what is wrong.
+        # The folder is missing.
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(picture)
     return path

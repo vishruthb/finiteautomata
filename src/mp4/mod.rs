@@ -42,8 +42,10 @@ const STRETCHES: u32 = 2;
 const GROUP: usize = 8;
 
 /// The run as an MP4 video. An odd side grows by one pixel, which H.264
-/// needs, and that pixel repeats the edge.
-pub fn film(
+/// needs, and that pixel repeats the edge. An error from `check`, which is
+/// asked again and again, ends the work early.
+#[allow(clippy::too_many_arguments)]
+pub fn film<E>(
     machine: &Machine,
     diagram: &Diagram,
     stage: &Stage,
@@ -51,27 +53,36 @@ pub fn film(
     theme: &Theme,
     scale: f32,
     fps: u32,
-) -> Vec<u8> {
+    check: impl Fn() -> Result<(), E>,
+) -> Result<Vec<u8>, E> {
     let scene = Scene { machine, diagram, theme: opaque(theme) };
     let film = Film::new(scene, stage, timeline, scale, 1.0 / fps.max(1) as f32);
     let (width, height) = film_size(stage, scale);
-    file(width, height, fps, film.length(), &pictures(&film, width, height, fps))
+    let pictures = pictures(&film, width, height, fps, check)?;
+    Ok(file(width, height, fps, film.length(), &pictures))
 }
 
 /// Codes the pictures of a film.
-fn pictures(film: &Film, width: u32, height: u32, fps: u32) -> Vec<Coded> {
+fn pictures<E>(
+    film: &Film,
+    width: u32,
+    height: u32,
+    fps: u32,
+    check: impl Fn() -> Result<(), E>,
+) -> Result<Vec<Coded>, E> {
+    let most = threads::that_fit(width, height);
     let count = (film.length() / (CHAPTER * fps)).max(1);
     let start = |i: u32| (u64::from(film.length()) * u64::from(i) / u64::from(count)) as u32;
     let chapters: Vec<_> = (0..count).map(|i| (i, start(i)..start(i + 1))).collect();
     let mut pictures = Vec::new();
-    for chapters in chapters.chunks(GROUP) {
-        let keys = threads::each(chapters.len(), |i| {
+    for chapters in chapters.chunks(GROUP.min(most)) {
+        let keys = threads::try_each(chapters.len(), most, &check, |i| {
             let (number, Range { start, .. }) = chapters[i];
             let reel = film.reel(start..start + 1);
             let mut encoder = Encoder::new(width, height, number);
             let key = encoder.push(start, reel.pixels(), reel.area());
             (encoder, key)
-        });
+        })?;
         let stretches: Vec<_> = chapters
             .iter()
             .zip(&keys)
@@ -80,7 +91,7 @@ fn pictures(film: &Film, width: u32, height: u32, fps: u32) -> Vec<Coded> {
                     .map(move |stretch| (encoder, stretch))
             })
             .collect();
-        let parts = threads::each(stretches.len(), |i| {
+        let parts = threads::try_each(stretches.len(), most, &check, |i| {
             let (encoder, stretch) = &stretches[i];
             let (mut encoder, mut reel) = (encoder.stretch(), film.reel(stretch.clone()));
             let mut coded = Vec::new();
@@ -90,12 +101,12 @@ fn pictures(film: &Film, width: u32, height: u32, fps: u32) -> Vec<Coded> {
                 coded.extend(encoder.push(at, reel.pixels(), area));
             }
             coded
-        });
+        })?;
         pictures.extend(parts.into_iter().flatten());
         pictures.extend(keys.into_iter().filter_map(|(_, key)| key));
     }
     pictures.sort_unstable_by_key(|picture| picture.at);
-    pictures
+    Ok(pictures)
 }
 
 /// One coded picture.
@@ -546,7 +557,7 @@ mod tests {
             let scene = Scene { machine: &machine, diagram, theme };
             let film = Film::new(scene, stage, timeline, 0.5, 0.1);
             let (width, height) = film_size(stage, 0.5);
-            let coded = pictures(&film, width, height, 10);
+            let coded = pictures(&film, width, height, 10, || Ok::<_, ()>(())).unwrap();
 
             let mut reel = film.reel(0..film.length());
             let numbers = std::iter::once(0).chain(std::iter::from_fn(|| Some(reel.next()?.0)));
@@ -574,7 +585,7 @@ mod tests {
                 let scene = Scene { machine: &machine, diagram, theme };
                 let film = Film::new(scene, stage, timeline, scale, 1.0 / fps as f32);
                 let (width, height) = film_size(stage, scale);
-                let coded = pictures(&film, width, height, fps);
+                let coded = pictures(&film, width, height, fps, || Ok::<_, ()>(())).unwrap();
                 chapters += coded.iter().filter(|picture| picture.key).count();
                 check(&format!("run{i}"), (width, height), fps, film.length(), &coded);
             });

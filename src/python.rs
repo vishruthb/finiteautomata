@@ -7,12 +7,12 @@
 use std::collections::hash_map::Entry;
 use std::fmt::Write;
 use std::fs::File;
-use std::io::{self, Write as _};
+use std::io::{self, Seek, SeekFrom, Write as _};
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use pyo3::exceptions::{PyAttributeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyOSError, PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
@@ -34,8 +34,8 @@ const GIF_RATE: u32 = 25;
 /// The longest side, in pixels, of a run that is drawn without a scale. Few
 /// video decoders take more.
 const LONGEST_SIDE: f32 = 4096.0;
-/// The longest side that a GIF or an MP4 file can have at all.
-const FILM_LIMIT: u32 = 65_534;
+/// The longest side of an MP4 file. Its header holds signed numbers.
+const FILM_LIMIT: u32 = 32_766;
 /// Inputs with fewer bytes are not worth a release of the GIL.
 const SHORT: usize = 4096;
 
@@ -251,30 +251,62 @@ impl FromPyObject<'_, '_> for Input {
 }
 
 /// Runs `work` while other threads use Python, and returns its picture. A
-/// picture that found its way into `file` comes back empty. If `work` fails,
-/// its message becomes a ValueError.
+/// picture that found its way into `file` comes back empty. If the folder of
+/// `file` is missing, Python makes it and writes the picture.
 fn paint<'py>(
     py: Python<'py>,
     file: Option<PathBuf>,
-    work: impl FnOnce() -> Result<Vec<u8>, String> + Send,
+    work: impl FnOnce() -> PyResult<Vec<u8>> + Send,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let picture = py.detach(|| {
         let picture = work()?;
-        let done = file.is_some_and(|file| save(&file, &picture).is_ok());
-        Ok(if done { Vec::new() } else { picture })
+        let Some(file) = file else { return Ok(picture) };
+        go_on()?;
+        match save(&file, &picture) {
+            Ok(()) => Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(picture),
+            Err(error) => Err(failure(&error, file)),
+        }
     });
-    picture.map(|picture| PyBytes::new(py, &picture)).map_err(PyValueError::new_err::<String>)
+    picture.map(|picture| PyBytes::new(py, &picture))
+}
+
+/// Raises the KeyboardInterrupt of a Ctrl-C, or whatever another signal asks for.
+fn go_on() -> PyResult<()> {
+    Python::attach(|py| py.check_signals())
 }
 
 /// Writes a file. An old one keeps its place on the disk, which is several
-/// times as fast as giving it up first.
+/// times as fast as giving it up first. The part beyond its end comes first,
+/// so that a full disk does not harm it.
 fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::options().write(true).create(true).truncate(false).open(path)?;
-    file.write_all(bytes)?;
-    if file.metadata()?.len() > bytes.len() as u64 {
+    let old = file.metadata()?.len();
+    let (start, rest) = bytes.split_at(bytes.len().min(old as usize));
+    // A pipe is always empty, and has no places to go to.
+    if old > 0 {
+        file.seek(SeekFrom::End(0))?;
+    }
+    file.write_all(rest).inspect_err(|_| drop(file.set_len(old)))?;
+    if old > 0 {
+        file.rewind()?;
+        file.write_all(start)?;
+    }
+    if old > bytes.len() as u64 {
         file.set_len(bytes.len() as u64)?;
     }
     Ok(())
+}
+
+/// The error that Python itself would raise.
+fn failure(error: &io::Error, file: PathBuf) -> PyErr {
+    let (code, text) = (error.raw_os_error(), error.to_string());
+    let text = text.split(" (os error").next().map(String::from);
+    if cfg!(windows) {
+        PyOSError::new_err((0, text, file.into_os_string(), code))
+    } else {
+        PyOSError::new_err((code, text, file.into_os_string()))
+    }
 }
 
 /// Writes line breaks and other control characters as escapes.
@@ -606,10 +638,12 @@ impl Automaton {
                     |input| sheet.read(input).into_iter().map(|symbol| symbol.0).collect();
                 Ok(sheet.page(&theme, &inputs.iter().map(symbols).collect::<Vec<_>>(), &title))
             }
-            "mp4" | "gif" => Err(format!(
+            "mp4" | "gif" => Err(PyValueError::new_err(format!(
                 "a .{format} file shows a run; use check(input).draw(\"{title}.{format}\")"
-            )),
-            _ => Err(format!("cannot draw a .{format} file; use .svg, .png or .html")),
+            ))),
+            _ => Err(PyValueError::new_err(format!(
+                "cannot draw a .{format} file; use .svg, .png or .html"
+            ))),
         })
     }
 
@@ -749,22 +783,28 @@ impl Record {
             let largest = LONGEST_SIDE / stage.width.max(stage.height);
             let scale = scale.unwrap_or(largest.min(2.0));
             let (width, height) = raster::film_size(&stage, scale);
-            if width.max(height) > FILM_LIMIT && matches!(&*format, "gif" | "mp4") {
-                return Err(format!("a .{format} file cannot hold {width} by {height} pixels"));
+            if width.max(height) > FILM_LIMIT && &*format == "mp4" {
+                return Err(PyValueError::new_err(format!(
+                    "a .mp4 file cannot hold {width} by {height} pixels; use a smaller scale"
+                )));
             }
             Ok(match &*format {
                 "svg" => animate::animated_svg(machine, diagram, &stage, &timeline, &theme.0),
                 "html" => run.sheet.page(&theme, &[symbols], &title),
-                "gif" => gif::gif(machine, diagram, &stage, &timeline, &theme.0, scale, GIF_RATE),
+                "gif" => {
+                    gif::gif(machine, diagram, &stage, &timeline, &theme.0, scale, GIF_RATE, go_on)?
+                }
                 "png" => {
                     let end = timeline.length();
                     raster::run_png(machine, diagram, &stage, &timeline, &theme.0, scale, end)
                 }
-                "mp4" => mp4::film(machine, diagram, &stage, &timeline, &theme.0, scale, FILM_RATE),
+                "mp4" => mp4::film(
+                    machine, diagram, &stage, &timeline, &theme.0, scale, FILM_RATE, go_on,
+                )?,
                 _ => {
-                    return Err(format!(
+                    return Err(PyValueError::new_err(format!(
                         "cannot draw a .{format} file; use .mp4, .gif, .svg, .png or .html"
-                    ))
+                    )))
                 }
             })
         })

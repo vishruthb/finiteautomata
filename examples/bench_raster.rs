@@ -64,12 +64,18 @@ fn main() {
         let (time, bytes) =
             best(|| raster::run_png(&machine, &diagram, &stage, &timeline, &theme, 2.0, 1.0));
         println!("  run    x2  {time:9.1?}  {:6} bytes", bytes.len());
-        let (time, bytes) =
-            best(|| mp4::film(&machine, &diagram, &stage, &timeline, &theme, 2.0, 60));
+        let (time, bytes) = best(|| {
+            mp4::film(&machine, &diagram, &stage, &timeline, &theme, 2.0, 60, || Ok::<_, ()>(()))
+                .unwrap()
+        });
         println!("  mp4    x2  {time:9.1?}  {:6} bytes", bytes.len());
         for scale in [1.0, 2.0] {
-            let (time, bytes) =
-                best(|| gif::gif(&machine, &diagram, &stage, &timeline, &theme, scale, 33));
+            let (time, bytes) = best(|| {
+                gif::gif(&machine, &diagram, &stage, &timeline, &theme, scale, 33, || {
+                    Ok::<_, ()>(())
+                })
+                .unwrap()
+            });
             println!(
                 "  gif    x{scale}  {time:9.1?}  {:6} bytes, {:.1} s long",
                 bytes.len(),

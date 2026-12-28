@@ -1,5 +1,6 @@
 //! Shares long lists of work between threads.
 
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Mutex, OnceLock};
@@ -61,22 +62,45 @@ pub fn gather<I: Sync, P: Default + Send>(
 /// order. Threads that finish early take the next number, so that jobs of
 /// any size keep all of them busy.
 pub fn each<R: Send>(count: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(count);
+    try_each(count, usize::MAX, || Ok::<_, Infallible>(()), work).unwrap_or_else(|e| match e {})
+}
+
+/// The same for long work, on at most `most` threads. The calling thread asks
+/// `check` before each of its jobs, and an error ends the work early.
+pub fn try_each<R: Send, E>(
+    count: usize,
+    most: usize,
+    check: impl Fn() -> Result<(), E>,
+    work: impl Fn(usize) -> R + Sync,
+) -> Result<Vec<R>, E> {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = AtomicUsize::new(0);
-    let worker = || {
-        let numbers = std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed));
-        numbers.take_while(|&i| i < count).map(|i| (i, work(i))).collect::<Vec<_>>()
+    let numbers = || {
+        std::iter::repeat_with(|| next.fetch_add(1, Ordering::Relaxed)).take_while(|&i| i < count)
     };
+    let job = |i| (i, work(i));
     let mut results = std::thread::scope(|scope| {
-        let helpers: Vec<_> = (1..threads).map(|_| scope.spawn(worker)).collect();
-        let mut results = worker();
+        let helper = || numbers().map(job).collect::<Vec<_>>();
+        let helpers: Vec<_> =
+            (1..cores.min(count).min(most)).map(|_| scope.spawn(helper)).collect();
+        let own: Result<Vec<_>, E> = numbers().map(|i| check().map(|()| job(i))).collect();
+        if own.is_err() {
+            next.store(count, Ordering::Relaxed);
+        }
+        let mut results = own?;
         for helper in helpers {
             results.extend(helper.join().expect("a worker panicked"));
         }
-        results
-    });
+        Ok(results)
+    })?;
     results.sort_unstable_by_key(|&(i, _)| i);
-    results.into_iter().map(|(_, result)| result).collect()
+    Ok(results.into_iter().map(|(_, result)| result).collect())
+}
+
+/// How many threads may each hold a few copies of a picture of this size, at
+/// about ten bytes per pixel, without the use of more than two gigabytes.
+pub fn that_fit(width: u32, height: u32) -> usize {
+    ((1 << 31) / (10 * width as usize * height as usize)).max(1)
 }
 
 #[cfg(test)]
@@ -94,5 +118,17 @@ mod tests {
                 [7].into_iter().chain((0..2 * count).map(|i| i / 2)).collect();
             assert_eq!(out, expected);
         }
+    }
+
+    #[test]
+    fn an_error_ends_the_work() {
+        let asked = AtomicUsize::new(0);
+        let check = || match asked.fetch_add(1, Ordering::Relaxed) {
+            0 | 1 => Ok(()),
+            _ => Err("stop"),
+        };
+        assert_eq!(try_each(100, 1, check, |i| i), Err("stop"));
+        assert_eq!(asked.into_inner(), 3);
+        assert_eq!(try_each(100, 3, || Ok::<_, ()>(()), |i| i), Ok((0..100).collect()));
     }
 }

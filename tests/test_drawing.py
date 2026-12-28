@@ -3,9 +3,11 @@
 import copy
 import pickle
 import re
+import signal
 import tempfile
 import webbrowser
 from pathlib import Path
+from threading import Timer
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 from xml.etree import ElementTree
@@ -48,13 +50,41 @@ def test_a_film_of_a_wide_machine_still_plays(tmp_path):
     assert int.from_bytes(data[16:20], "big") <= 4096
 
 
-@pytest.mark.parametrize("suffix", ["gif", "mp4"])
-def test_a_film_has_a_largest_size(tmp_path, suffix):
+def test_a_film_has_a_largest_size(tmp_path):
     machine = FiniteAutomata().start(0)
     for state in range(100):
         machine.transition(state, "a", state + 1)
-    with pytest.raises(ValueError, match=rf"a \.{suffix} file cannot hold \d+ by \d+ pixels"):
-        machine.check("").draw(tmp_path / f"a.{suffix}", scale=10)
+    with pytest.raises(ValueError, match=r"a \.mp4 file cannot hold \d+ by \d+ pixels"):
+        machine.check("").draw(tmp_path / "a.mp4", scale=10)
+
+
+def test_a_failed_drawing_leaves_the_file_alone(parity, tmp_path):
+    path = tmp_path / "a.mp4"
+    path.write_bytes(b"old")
+    path.chmod(0o400)
+    with pytest.raises(PermissionError) as error:
+        parity.check("01").draw(path)
+    assert error.value.filename == str(path)
+    assert path.read_bytes() == b"old"
+    path.chmod(0o600)
+
+
+@pytest.mark.parametrize("suffix", ["gif", "mp4"])
+def test_ctrl_c_stops_a_film(parity, tmp_path, suffix):
+    path = tmp_path / f"a.{suffix}"
+    path.write_bytes(b"old")
+    run = parity.check("01" * 500)
+    timer = Timer(0.05, signal.raise_signal, [signal.SIGINT])
+    # A program that a shell starts in the background ignores Ctrl-C.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            timer.start()
+            run.draw(path, scale=3)
+        timer.join()
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert path.read_bytes() == b"old"
 
 
 def test_the_default_is_svg(parity, tmp_path, monkeypatch):

@@ -18,7 +18,9 @@ const STRETCH: u32 = 16;
 
 /// The run as a GIF. Its frames can only last whole hundredths of a second,
 /// so `fps` snaps to the nearest rate that fits: 50, 33, 25, 20 and so on.
-pub fn gif(
+/// An error from `check`, which is asked again and again, ends the work early.
+#[allow(clippy::too_many_arguments)]
+pub fn gif<E>(
     machine: &Machine,
     diagram: &Diagram,
     stage: &Stage,
@@ -26,7 +28,8 @@ pub fn gif(
     theme: &Theme,
     scale: f32,
     fps: u32,
-) -> Vec<u8> {
+    check: impl Fn() -> Result<(), E>,
+) -> Result<Vec<u8>, E> {
     let scene = Scene { machine, diagram, theme: opaque(theme) };
     // Viewers slow down frames that last less than two hundredths.
     let delay = (100.0 / fps.max(1) as f32).round().max(2.0);
@@ -45,11 +48,13 @@ pub fn gif(
     // final entries here.
     let stretches: Vec<_> = film.stretches(0..film.length(), STRETCH).collect();
     let mut frames = Vec::new();
-    for (own, part) in threads::each(stretches.len(), |i| {
-        let mut palette = palette.clone();
-        let frames = draw(&film, stretches[i].clone(), &mut palette);
-        (palette.colors().collect::<Vec<_>>(), frames)
-    }) {
+    for (own, part) in
+        threads::try_each(stretches.len(), threads::that_fit(width, height), check, |i| {
+            let mut palette = palette.clone();
+            let frames = draw(&film, stretches[i].clone(), &mut palette);
+            (palette.colors().collect::<Vec<_>>(), frames)
+        })?
+    {
         let mut entries = palette.join(&own);
         entries[KEEP as usize] = KEEP;
         frames.extend(part.into_iter().map(|frame| (frame, entries)));
@@ -74,7 +79,7 @@ pub fn gif(
         pack(&mut out, &frame.codes, entries);
     }
     out.push(0x3b);
-    out
+    Ok(out)
 }
 
 fn word(value: u32) -> [u8; 2] {
@@ -228,8 +233,12 @@ mod tests {
             let theme = Theme::named(name).unwrap();
             for input in ["", "aab", "ba"] {
                 staged(&machine, input, |diagram, stage, timeline| {
-                    let (frames, repeat) =
-                        decode(&gif(&machine, diagram, stage, timeline, &theme, 1.0, 21));
+                    let (frames, repeat) = decode(
+                        &gif(&machine, diagram, stage, timeline, &theme, 1.0, 21, || {
+                            Ok::<_, ()>(())
+                        })
+                        .unwrap(),
+                    );
                     assert_eq!(repeat, ::gif::Repeat::Infinite);
                     let mut frames = frames.into_iter();
                     film(
