@@ -1,0 +1,51 @@
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[project]
+name = "finiteautomata"
+dynamic = ["version"]
+description = "Beautiful finite automata diagrams and animated runs, from a few lines of Python."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT AND OFL-1.1"
+license-files = ["LICENSE", "LICENSE-CRATES.txt", "assets/fonts/LICENSE-*.txt"]
+authors = [{ name = "Vishruth Bharath" }]
+keywords = ["animation", "automata", "computer science", "dfa", "diagram", "finite automaton", "nfa", "state machine", "svg"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Education",
+    "Topic :: Scientific/Engineering :: Visualization",
+    "Typing :: Typed",
+]
+
+[project.scripts]
+finiteautomata = "finiteautomata.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/vishruthb/finiteautomata"
+Issues = "https://github.com/vishruthb/finiteautomata/issues"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[tool.maturin]
+module-name = "finiteautomata._core"
+python-source = "python"
+features = ["python"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+# The README lines up the comments of its examples by hand.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "RUF", "SIM", "UP", "W"]

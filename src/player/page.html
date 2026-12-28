@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>{{title}}</title>
+<link rel="icon" href="data:image/svg+xml,{{icon}}">
+<style>
+{{fonts}}
+{{theme}}
+{{style}}
+</style>
+</head>
+<body>
+<main id="player">
+  <h1>{{title}}</h1>
+  <div id="view" role="region" aria-label="Diagram">
+{{drawing}}
+  </div>
+  <div id="desk">
+    <label id="strip">
+      <span id="tape">
+        <span id="track">
+          <span id="head"></span>
+          <span id="cells" aria-hidden="true"></span>
+          <input id="field" aria-label="Input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
+        </span>
+      </span>
+    </label>
+    <div id="verdict" aria-hidden="true">
+      <p id="word"></p>
+      <p id="reason"></p>
+    </div>
+    <p id="status" role="status"></p>
+    <div id="controls" role="group" aria-label="Playback">
+      <button id="restart" type="button" aria-label="Restart"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="line" d="M5.5 5v4.75h4.75M5.9 9.5a7 7 0 1 1-.7 4.2"/></svg></button>
+      <button id="back" type="button" aria-label="One step back"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="line" d="M7 6.5v11"/><path d="M17.5 6.75v10.5L10.25 12Z"/></svg></button>
+      <button id="play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="go" d="M8.75 6v12l9.5-6Z"/><path class="stop line" d="M9 6.75v10.5M15 6.75v10.5"/></svg></button>
+      <button id="forward" type="button" aria-label="One step forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="line" d="M17 6.5v11"/><path d="M6.5 6.75v10.5L13.75 12Z"/></svg></button>
+      <button id="speed" type="button" aria-label="Speed 1x">1x</button>
+    </div>
+    <ul id="inputs" aria-label="Inputs"></ul>
+  </div>
+</main>
+<script type="application/json" id="data">{{data}}</script>
+<script type="module">
+{{script}}
+</script>
+</body>
+</html>

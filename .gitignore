@@ -1,57 +1,16 @@
-# Python
-*.py[cod]
-__pycache__/
+# Builds
+/target/
+/dist/
 *.so
-dist/
-build/
-*.egg
-*.egg-info/
-eggs/
-develop-eggs/
-.eggs/
+*.pyd
 
-# Virtual Environment
-venv/
+# Python
+__pycache__/
 .venv/
-env/
-ENV/
-
-# VSCode
-.vscode/
-.history/
-*.code-workspace
-
-# MacOS
-.DS_Store
-._*
-.AppleDouble
-.LSOverride
-
-# Environment files
-.env
-.env.*
-!.env.example
-
-# Coverage and Testing
-htmlcov/
-.coverage
-.coverage.*
-coverage.xml
-*.cover
 .pytest_cache/
-.hypothesis/
+.ruff_cache/
 
-# IDE
+# Editors and systems
 .idea/
-*.swp
-*.swo
-*~
-.*.sw[a-p]
-
-# Logs and databases
-*.log
-*.sqlite3
-
-# Local development settings
-local_settings.py
-
+.vscode/
+.DS_Store

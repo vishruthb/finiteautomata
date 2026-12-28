@@ -1,0 +1,46 @@
+[package]
+name = "finiteautomata"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.85"
+description = "The layout, drawing and simulation engine behind the finiteautomata Python package."
+authors = ["Vishruth Bharath"]
+license = "MIT AND OFL-1.1"
+repository = "https://github.com/vishruthb/finiteautomata"
+publish = false
+include = ["/src", "/assets/fonts", "/LICENSE", "/LICENSE-CRATES.txt"]
+
+[lib]
+name = "finiteautomata"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py39"], optional = true }
+rustc-hash = "2"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+# Independent decoders that check the pictures the crate writes.
+[dev-dependencies]
+gif = { version = "0.14", default-features = false, features = ["std"] }
+png = "0.18"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
+
+[profile.dev]
+opt-level = 1
+
+# Quick optimised builds for local timing: cargo run --profile bench-quick
+[profile.bench-quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false
+debug = 1
