@@ -77,6 +77,13 @@ const LOOPS: [(f32, f32, f32); 8] = {
 };
 /// Places along an arrow where its label may sit.
 const SPOTS: [(f32, f32); 5] = [(0.5, 0.0), (0.42, 0.25), (0.58, 0.25), (0.34, 0.6), (0.66, 0.6)];
+/// Where a label goes, in this order, if a later arrow got in its way: so many
+/// paces from the middle of its arrow.
+const STOPS: [f32; 13] = [0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0, -4.0, 4.0, -5.0, 5.0, -6.0, 6.0];
+/// It leaves its place only if that arrow is this close.
+const CLOSE: f32 = 2.0;
+/// The room it then looks for between itself and other arrows.
+const ROOM: f32 = 6.0;
 /// How close an arrow may come to the centre of a state.
 const NEAR: f32 = RADIUS + 13.0;
 /// Arrows that share a state should land at least this far apart, and loops
@@ -141,6 +148,7 @@ pub fn route(nodes: &[Node], wires: &[Wire], labels: &[Text], start: Option<u32>
         };
         router.settle(i, choice);
     }
+    router.tidy();
     router.lines
 }
 
@@ -229,6 +237,27 @@ fn aside(curve: &Curve, text: Text, t: f32) -> (Point, Point) {
     let normal = curve.tangent(t).unit().normal();
     let reach = normal.x.abs() * text.width / 2.0 + normal.y.abs() * text.height / 2.0;
     (curve.at(t), normal * (reach + 6.5))
+}
+
+/// A box with `room` around it, but for the side opposite to `away`.
+fn beyond(area: &Rect, away: Point, room: f32) -> Rect {
+    let (area, step) = (area.grow(room), away * room);
+    Rect { min: area.min + step, max: area.max + step }
+}
+
+/// The free place for a label that is closest to the middle of its arrow, first
+/// on the side of `out`.
+fn free_place(ink: &Ink, line: &Line, out: Point, room: f32) -> Option<Point> {
+    let pace = most(0.05, 12.0 / line.curve.tangent(0.5).length());
+    let stops = STOPS.iter().map(|stop| 0.5 + stop * pace).filter(|t| (0.19..0.81).contains(t));
+    let places = stops.map(|t| aside(&line.curve, line.text, t));
+    [1.0, -1.0].into_iter().find_map(|side| {
+        places.clone().find_map(|(at, way)| {
+            let way = way * if way.dot(out) < 0.0 { -side } else { side };
+            let area = Rect::centered(at + way, line.text.width, line.text.height);
+            ink.is_free(&area, way.unit(), room).then_some(at + way)
+        })
+    })
 }
 
 /// The centre of a label beside `curve` at `t`, on its left (1) or right (-1).
@@ -654,6 +683,14 @@ impl Ink {
         });
     }
 
+    fn remove_box(&mut self, layer: usize, area: &Rect) {
+        self.grid.cover(area, |words, bits| {
+            for word in words {
+                self.bits[word][layer] &= !bits;
+            }
+        });
+    }
+
     /// How much of a trail runs over labels.
     fn labels_on(&self, trail: &Trail) -> u32 {
         let mut count = 0;
@@ -674,6 +711,13 @@ impl Ink {
             }
         });
         found.map(|bits| bits != 0)
+    }
+
+    /// Whether a label at `area` stands alone, with `room` around it. Its own
+    /// arrow, which lies opposite to `away`, may be closer.
+    fn is_free(&self, area: &Rect, away: Point, room: f32) -> bool {
+        let under = self.under(&beyond(area, away, room));
+        !(under[ARROWS] || under[LABELS] || under[STATES] && self.under(area)[STATES])
     }
 
     /// The price of a label at `area`, given what is there.
@@ -736,6 +780,8 @@ impl Ends {
 /// An arrow with its label, and what this choice costs.
 struct Choice {
     line: Line,
+    /// The way from the arrow to the centre of its label.
+    aside: Point,
     trail: Trail,
     way: usize,
     cost: f32,
@@ -746,6 +792,8 @@ struct Router<'a> {
     wires: &'a [Wire],
     labels: &'a [Text],
     lines: Vec<Line>,
+    /// The way from each arrow to the centre of its label.
+    asides: Vec<Point>,
     /// Which arc of its fan each arrow takes so far.
     ways: Vec<Option<usize>>,
     bundles: Vec<Bundle>,
@@ -760,6 +808,7 @@ impl<'a> Router<'a> {
             wires,
             labels,
             lines: vec![Line::default(); wires.len()],
+            asides: vec![Point::default(); wires.len()],
             ways: vec![None; wires.len()],
             bundles: vec![Bundle::EMPTY; wires.len() / LANES + 1],
             ends: Ends::new(nodes.len(), wires, start),
@@ -796,11 +845,29 @@ impl<'a> Router<'a> {
         self.ends.set(i, Point::default(), Point::default());
     }
 
-    fn settle(&mut self, i: usize, Choice { line, trail, way, .. }: Choice) {
+    fn settle(&mut self, i: usize, Choice { line, aside, trail, way, .. }: Choice) {
         self.put(i, way, &line, &trail);
         self.ink.add_arrow(&trail);
         self.ink.add_box(LABELS, &line.label_box());
         self.lines[i] = line;
+        self.asides[i] = aside;
+    }
+
+    /// Moves labels that other arrows ran into, or came close to, along their
+    /// own arrows to a free place.
+    fn tidy(&mut self) {
+        for (line, &way) in self.lines.iter_mut().zip(&self.asides) {
+            let (area, out) = (line.label_box(), way.unit());
+            if !self.ink.under(&beyond(&area, out, CLOSE))[ARROWS] {
+                continue;
+            }
+            self.ink.remove_box(LABELS, &area);
+            line.label = [ROOM, 0.0]
+                .into_iter()
+                .find_map(|room| free_place(&self.ink, line, out, room))
+                .unwrap_or(line.label);
+            self.ink.add_box(LABELS, &line.label_box());
+        }
     }
 
     fn put(&mut self, i: usize, way: usize, line: &Line, trail: &Trail) {
@@ -857,7 +924,8 @@ impl<'a> Router<'a> {
                 break;
             }
             let (line, trail, more) = draw(way);
-            self.set_label(i, Choice { line, trail, way, cost: cost + more }, spots, &mut best);
+            let arrow = Choice { line, aside: Point::default(), trail, way, cost: cost + more };
+            self.set_label(i, arrow, spots, &mut best);
         }
         best.expect("the first candidate is always kept")
     }
@@ -923,13 +991,14 @@ impl<'a> Router<'a> {
                 let clutter = if cost < limit { self.ink.clutter(&area) } else { 0.0 };
                 if cost + clutter < limit {
                     limit = cost + clutter;
-                    label = Some(at + way);
+                    label = Some((at + way, way));
                 }
                 cost += 0.7;
             }
         }
-        if let Some(label) = label {
-            *best = Some(Choice { line: Line { text, label, ..arrow.line }, cost: limit, ..arrow });
+        if let Some((label, aside)) = label {
+            let line = Line { text, label, ..arrow.line };
+            *best = Some(Choice { line, aside, cost: limit, ..arrow });
         }
     }
 }

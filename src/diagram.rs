@@ -243,6 +243,22 @@ mod tests {
     }
 
     #[test]
+    fn labels_keep_off_arrows() {
+        let (mut labels, mut crossed) = (0, 0);
+        for seed in 1..60 {
+            let lines = Diagram::new(&random(5 + seed % 16, 2, seed * 7919)).lines;
+            for line in &lines {
+                let area = line.label_box();
+                let on =
+                    |line: &Line| (0..=40).any(|t| area.contains(line.curve.at(t as f32 / 40.0)));
+                labels += 1;
+                crossed += usize::from(lines.iter().any(on));
+            }
+        }
+        assert!(crossed * 100 < labels, "{crossed} of {labels}");
+    }
+
+    #[test]
     fn opposite_arrows_part() {
         let mut machine = Machine::default();
         machine.set_start("a");
