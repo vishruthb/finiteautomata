@@ -156,6 +156,24 @@ An input is a string or a list of symbols. In a notebook, machines and runs show
 
 The colours are `background`, `line`, `text`, `fill`, `accept`, `accept_fill`, `reject`, `active`, `on_active` and `muted`. A `background` of `None` is transparent. `THEMES` lists the names of the built-in themes.
 
+## Speed
+
+The time from Python to build a random machine with three arrows per state and draw it as SVG:
+
+| States | Version 1 | Version 2 | |
+| ---: | ---: | ---: | ---: |
+| 3 | 59 µs | 17 µs | 3.5 times as fast |
+| 10 | 167 µs | 63 µs | 2.7 times |
+| 50 | 853 µs | 660 µs | 1.3 times |
+| 100 | 1.7 ms | 0.18 ms | 9.5 times |
+| 10,000 | 226 ms | 21 ms | 11 times |
+
+Up to about 50 states, most of that time goes into the search for clear paths for arrows and labels, which version 1 did not do. Larger machines get simpler arrows.
+
+The seven-second video of the run `ababb` above takes 59 ms, the GIF 26 ms. `accepts` reads a million symbols in 2 ms.
+
+All numbers are medians on a laptop from 2019 (Intel Core i9-9880H, Python 3.14).
+
 ## From version 1
 
 Version 2 is a new engine with a smaller interface. Calls that build a machine keep working if they pass their arguments by position. For the rest, see the [changelog](https://github.com/vishruthb/finiteautomata/blob/main/CHANGELOG.md).
